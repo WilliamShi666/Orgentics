@@ -45,6 +45,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ConnectingScreen } from '@/components/dashboard/connecting-screen';
 import { AccessHelp } from '@/components/iam/access-help';
+import { EmailInviteLink } from '@/components/iam/email-invite-link';
+import { isAccountCreationRestricted } from '@/lib/config';
 import { WorkspaceAccessRequests } from '@/components/iam/workspace-access-requests';
 import { GrantRequestsSection } from '@kortix/ui/access';
 import { WorkspaceAccessSection } from '@/features/workspace/settings/workspace-access-section';
@@ -479,6 +481,11 @@ export function AccountHubContent({
               ) : null}
               {workspaceId && account.project_count <= 1 ? (
                 <div className="mb-8">
+                  {canUpdateMember && isAccountCreationRestricted() && (
+                    <div className="mb-5">
+                      <EmailInviteLink key={workspaceId} workspaceId={workspaceId} onCreated={() => invalidateAfterInvite(account.account_id)} />
+                    </div>
+                  )}
                   <WorkspaceAccessRequests
                     workspaceId={workspaceId}
                     canManage={canInviteMember}

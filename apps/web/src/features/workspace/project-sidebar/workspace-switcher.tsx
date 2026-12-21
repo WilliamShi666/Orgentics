@@ -73,6 +73,7 @@ import { canCreateWorkspace } from '@kortix/ui/workspace/project-selector/projec
 import { settingsShortcutLabel } from '@/features/workspace/settings/settings-shortcut';
 import { type SettingsTab } from '@kortix/ui/customize/settings/settings-tabs';
 import { useEnsureSelectedAccount } from '@/hooks/account/use-ensure-selected-account';
+import { RegistrationAlerts, useCopy } from '../workforce';
 import { useAdminRole } from '@kortix/ui/internal/hooks/admin/use-admin-role';
 import { isAccountCreationRestricted } from '@/lib/config';
 import { cn } from '@kortix/ui';
@@ -151,6 +152,7 @@ export function WorkspaceSwitcher({ projectId }: { projectId: string }) {
   // (`account_creation_restricted`) stays the authoritative gate, this only
   // avoids offering a row the person cannot use.
   const restricted = isAccountCreationRestricted();
+  const copy = useCopy();
   const isPlatformAdmin = Boolean(adminRole?.isAdmin);
   const canCreate = canCreateWorkspace({ restricted, isPlatformAdmin });
 
@@ -228,6 +230,13 @@ export function WorkspaceSwitcher({ projectId }: { projectId: string }) {
               <DropdownMenuSubContent className="w-[264px] space-y-0.5" sideOffset={6}>
                 {/* Anchors, not handlers: `router.push` from a menu row runs the
                     RSC fetch cold at click time. */}
+                {restricted && (
+                  <DropdownMenuItem asChild size="sm">
+                    <Link href={isPlatformAdmin ? '/admin/workforce' : '/workspaces'}>
+                      {isPlatformAdmin ? copy('平台成员管理','Manage people') : copy('申请新建工作区','Request workspace')}
+                    </Link>
+                  </DropdownMenuItem>
+                )}
                 <WorkspaceMenuSection
                   actions={
                     canCreate
@@ -317,6 +326,7 @@ export function WorkspaceSwitcher({ projectId }: { projectId: string }) {
 
   return (
     <>
+      {restricted && isPlatformAdmin && user && <RegistrationAlerts userId={user.id} />}
       <SidebarMenu>
         <SidebarMenuItem className="relative group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:justify-center">
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>

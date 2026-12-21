@@ -3,6 +3,8 @@ import { and, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { accountGroupMembers, accountInvitations } from '@kortix/db';
 import type { Context } from 'hono';
 import type { AppEnv } from '../types';
+import { getImpersonationContext } from '../shared/impersonation';
+import { generalTarget, verifiedRecipient, isEmailLink } from './email-link';
 import { config } from '../config';
 import { db, withDbTransaction } from '../shared/db';
 import { supabaseAuth } from '../middleware/auth';
@@ -31,6 +33,7 @@ const InviteDescribeSchema = z
   .object({
     invite_id: z.string(),
     email_matches_caller: z.boolean(),
+    auto_join: z.boolean().optional(),
     expired: z.boolean(),
     accepted_at: z.string().nullable(),
     account_id: z.string().nullable(),
@@ -396,7 +399,7 @@ accountInvitesRouter.openapi(
     request: { params: InviteIdParam },
     responses: {
       200: json(InviteDescribeSchema, 'Invite description'),
-      ...errors(401, 404),
+      ...errors(401, 403, 404),
     },
   }),
   async (c) => {
@@ -413,8 +416,15 @@ accountInvitesRouter.openapi(
   if (!invite) return c.json({ error: 'Invite not found' }, 404);
   const caller = await callerInviteEmail(c, invite.accountId);
 
+  const general = generalTarget(invite);
+  const single = !!general || isEmailLink(invite);
+  if (single && (!caller.email || !caller.proven || config.ENABLE_EMAIL_AUTOCONFIRM ||
+      c.get('authType') !== 'supabase' || getImpersonationContext() ||
+      !(await verifiedRecipient(c.get('userId'), caller.email)))) {
+    return c.json({ error: 'Verify your email first' }, 403);
+  }
   const expired = isExpired(invite);
-  const emailMatchesCaller = addressedToCaller(caller, invite);
+  const emailMatchesCaller = !!general || addressedToCaller(caller, invite);
 
   if (!emailMatchesCaller) {
     const reason = inviteRefusal(c, caller, invite).code;
@@ -454,13 +464,14 @@ accountInvitesRouter.openapi(
     invite_id: invite.inviteId,
     account_id: invite.accountId,
     account_name: accountRow?.name ?? null,
-    email: invite.email,
+    email: general ? null : invite.email,
     initial_role: invite.initialRole,
-    inviter_email: inviterEmail,
+    inviter_email: general ? null : inviterEmail,
     created_at: invite.createdAt.toISOString(),
     expires_at: invite.expiresAt.toISOString(),
     accepted_at: invite.acceptedAt?.toISOString() ?? null,
     email_matches_caller: true,
+    auto_join: single,
     expired,
     projects: projectsByInvite.get(invite.inviteId) ?? [],
   });
@@ -504,8 +515,14 @@ accountInvitesRouter.openapi(
   if (!invite) return c.json({ error: 'Invite not found' }, 404);
   const caller = await callerInviteEmail(c, invite.accountId);
 
-  if (!addressedToCaller(caller, invite)) return refuseInvite(c, caller, invite);
+  const general = generalTarget(invite);
+  if (!general && !addressedToCaller(caller, invite)) return refuseInvite(c, caller, invite);
 
+  const emailLink = !!general || isEmailLink(invite);
+  if (emailLink && (!caller.email || !caller.proven || config.ENABLE_EMAIL_AUTOCONFIRM ||
+      c.get('authType') !== 'supabase' || getImpersonationContext() ||
+      !(await verifiedRecipient(userId, caller.email)))) return c.json({error:'Verify your email first'},403);
+  if (emailLink && invite.acceptedAt) return c.json({error:'Invite already used'},410);
   const alreadyAccepted = !!invite.acceptedAt;
   if (alreadyAccepted && invite.acceptedByUserId && invite.acceptedByUserId !== userId) {
     return c.json({ error: 'Invite has already been accepted by another account.' }, 409);
@@ -518,6 +535,10 @@ accountInvitesRouter.openapi(
   }
 
   const existingMembership = await getMembership(userId, invite.accountId);
+  if (general && existingMembership) {
+    return c.json({account_id: invite.accountId, account_role: existingMembership.accountRole,
+      already_accepted:true, bootstrap_grants_applied:[]}, 200);
+  }
   // After removal or leave an accepted invite must not re-create the
   // membership: the owner sends a new invite.
   if (alreadyAccepted && !existingMembership) {
@@ -546,8 +567,11 @@ accountInvitesRouter.openapi(
       .where(
         and(
           eq(accountInvitations.inviteId, invite.inviteId),
+          ...(emailLink ? [sql`${accountInvitations.bootstrapGrants} = ${JSON.stringify(invite.bootstrapGrants)}::jsonb`] : []),
+          ...(general ? [sql`exists (select 1 from kortix.projects p where p.project_id=${general}::uuid
+            and p.account_id=${invite.accountId}::uuid and p.status='active' and not p.split_pending)`] : []),
           isNull(accountInvitations.acceptedAt),
-          gt(accountInvitations.expiresAt, new Date()),
+          sql`${accountInvitations.expiresAt} > clock_timestamp()`,
         ),
       )
       .returning({ inviteId: accountInvitations.inviteId });
@@ -561,6 +585,7 @@ accountInvitesRouter.openapi(
       source: 'invite',
       grantedBy: invite.invitedBy,
       expiresAt: inviteMembershipExpiry(invite),
+      keepExistingRole: emailLink,
     });
     return true;
   });
@@ -570,12 +595,12 @@ accountInvitesRouter.openapi(
   // Only the accept that won the stamp applies the grants. They are
   // best-effort per grant (a project may be gone), so they run after the
   // commit: a failed statement inside the transaction would abort it.
-  const appliedGrants = await applyBootstrapGrants(invite, userId);
+  const appliedGrants = emailLink ? [] : await applyBootstrapGrants(invite, userId);
 
   // Staged `pending` assignments become this user's own. They are the
   // account's current staging (SCIM, an admin), not a replay of the invite.
   try {
-    await convertPendingAssignments(invite.accountId, invite.email, userId);
+    if (!general) await convertPendingAssignments(invite.accountId, invite.email, userId);
   } catch (err) {
     console.warn('[accept-invite] converting pending assignments failed', err);
   }

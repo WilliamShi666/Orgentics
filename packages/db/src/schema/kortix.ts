@@ -12476,3 +12476,16 @@ export const sessionTimings = kortixSchema.table(
     index('session_timings_unemitted_idx').on(table.completedAt).where(sql`${table.emittedAt} is null`),
   ],
 ).enableRLS();
+
+// An approval records intent only. Resource provisioning stays in the workspace creator.
+export const workspaceCreationRequests = kortixSchema.table('workspace_creation_requests', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  requesterId: uuid('requester_id').notNull(),
+  name: varchar('name', { length: 80 }).notNull(),
+  status: text('status').default('pending').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  reviewerId: uuid('reviewer_id'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+}, (t) => [
+  uniqueIndex('workspace_creation_one_pending').on(t.requesterId).where(sql`${t.status} = 'pending'`),
+]).enableRLS();

@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from '@/i18n/use-translations';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 import { Button } from '@kortix/ui/button';
 import Loading from '@kortix/ui/loading';
@@ -70,9 +70,11 @@ export default function InvitePage() {
   useSignedOutRedirect();
 
   const inviteQuery = useQuery({
-    queryKey: ['invite', inviteId],
+    queryKey: ['invite', inviteId, user?.id],
     queryFn: () => getUnifiedInvite(inviteId!),
     enabled: !!user && !!inviteId,
+    staleTime: 0,
+    gcTime: 0,
     retry: false,
   });
 
@@ -145,15 +147,29 @@ export default function InvitePage() {
     staleTime: Infinity,
   });
 
+  const addressed = inviteQuery.data?.invite;
+  const automatic = !!addressed?.email_matches_caller &&
+    'auto_join' in addressed && addressed.auto_join === true;
+  const attempt = useRef<string | null>(null);
+  const redeem = acceptMutation.mutate;
+  useEffect(() => {
+    if (!automatic || !user || authLoading || !addressed || addressed.expired ||
+        addressed.accepted_at || inviteQuery.isFetching || inviteQuery.isError) return;
+    const key = user.id + ':' + inviteId;
+    if (attempt.current === key) return;
+    attempt.current = key;
+    redeem();
+  }, [automatic, user, authLoading, addressed, inviteQuery.isFetching, inviteQuery.isError, inviteId, redeem]);
+
   useEffect(() => {
     const item = inviteQuery.data;
     const inv = item?.invite;
     // Only auto-redirect the actual recipient. Strangers with a link hit the
     // "wrong account" state instead. Auto-claimed invites (already accepted on
     // first sign-in) use the same destination as a manual accept.
-    if (!item || !inv?.email_matches_caller || !inv.accepted_at) return;
+    if (automatic || !item || !inv?.email_matches_caller || !inv.accepted_at) return;
     router.replace(inviteLandingPath(accountInviteLanding({ account_id: inv.account_id }, inv)));
-  }, [inviteQuery.data, router]);
+  }, [automatic, inviteQuery.data, router]);
 
   if (authLoading || !user || inviteQuery.isLoading || (ssoOffered && samlQuery.isLoading)) {
     return <AuthPendingScreen footer={false} />;
@@ -272,6 +288,18 @@ export default function InvitePage() {
         </Rise>
       </AuthFrame>
     );
+  }
+
+  if (automatic && invite.accepted_at) {
+    return (
+      <AuthFrame footerVariant="none">
+        <StepHeader title={locale === 'zh' ? '该邀请链接已使用' : 'This invitation has already been used'} />
+        <HomeAction href="/workspaces">{locale === 'zh' ? '查看我的工作区' : 'My workspaces'}</HomeAction>
+      </AuthFrame>
+    );
+  }
+  if (automatic && !invite.expired && !acceptMutation.isError) {
+    return <AuthPendingScreen footer={false} />;
   }
 
   if (invite.expired) {

@@ -315,6 +315,8 @@ export function registerMemberInviteRoute(): void {
             initialRole: accountRole,
             expiresAt,
             invitedBy: userId,
+            inviteId: sql`CASE WHEN ${qualifiedColumn(accountInvitations.acceptedAt)} IS NOT NULL OR ${qualifiedColumn(accountInvitations.bootstrapGrants)} @> '[{"email_link":true}]'::jsonb THEN excluded.invite_id ELSE ${qualifiedColumn(accountInvitations.inviteId)} END`,
+            acceptedByUserId: null,
             // Clear any prior accepted_at so a refreshed invite is "pending" again.
             acceptedAt: null,
             bootstrapGrants: sql`COALESCE((
@@ -395,6 +397,7 @@ export function registerInviteRoutes(): void {
         .where(
           and(
             eq(accountInvitations.accountId, accountId),
+            sql`${accountInvitations.email} NOT LIKE 'guest:%'`,
             isNull(accountInvitations.acceptedAt),
             gt(accountInvitations.expiresAt, new Date()),
           ),
@@ -487,11 +490,17 @@ export function registerInviteRoutes(): void {
       const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
       const [updated] = await db
         .update(accountInvitations)
-        .set({ expiresAt, invitedBy: userId })
+        .set({
+          // Resending a one-time link must not extend its original lifetime.
+          expiresAt: sql`CASE WHEN ${accountInvitations.bootstrapGrants} @> '[{"email_link":true}]'::jsonb
+            THEN ${accountInvitations.expiresAt} ELSE ${expiresAt.toISOString()}::timestamptz END`,
+          invitedBy: userId,
+        })
         .where(
           and(
             eq(accountInvitations.inviteId, inviteId),
             eq(accountInvitations.accountId, accountId),
+            sql`${accountInvitations.email} NOT LIKE 'guest:%'`,
             isNull(accountInvitations.acceptedAt),
           ),
         )

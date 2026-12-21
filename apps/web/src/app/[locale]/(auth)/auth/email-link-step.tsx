@@ -75,6 +75,9 @@ export function EmailLinkStep({
             ),
           })}
         />
+        <p className="text-muted-foreground mt-3 text-center text-sm">
+          {t('link.spamHint')}
+        </p>
       </m.div>
 
       <m.div {...rise(0.06)}>

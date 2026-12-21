@@ -141,10 +141,12 @@ describe('ProjectSelectorView — create or join', () => {
     expect(render({ workspaces: many })).toContain('Find a workspace');
   });
 
-  test('restricted self-host with no invite: no create action, ask an admin to invite the email', () => {
+  test('restricted self-host with no invite: no create action, explain access requests and allow refresh', () => {
     const html = render({ createHref: null });
-    expect(html).toContain('No workspace yet');
-    expect(html).toContain('Ask an admin to invite user@example.com.');
+    expect(html).toContain('Waiting for a workspace');
+    expect(html).toContain('user@example.com has no workspace yet.');
+    expect(html).toContain('Open a shared workspace link');
+    expect(html).toContain('Refresh workspaces');
     expect(html).not.toContain('data-testid="selector-create"');
     expect(html).not.toContain('data-testid="create-form-slot"');
   });

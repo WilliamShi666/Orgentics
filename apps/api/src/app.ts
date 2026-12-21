@@ -13,6 +13,7 @@ import { accessControlApp } from './access-control';
 import { accountsRouter } from './accounts';
 import { accountInvitesRouter } from './accounts/invites';
 import { adminApp } from './admin';
+import { workforceApp, registerWorkforceRoutes } from './admin/workforce-routes';
 import { authRouter } from './auth';
 import { headlessAuthRouter } from './auth/headless';
 import { authEmailHookApp, registerSendEmailHookRoutes } from './auth/send-email-hook';
@@ -428,6 +429,8 @@ if (!config.KORTIX_BILLING_INTERNAL_ENABLED) {
 }
 // /v1/admin/* — admin console (accounts/users/ledger/credits). supabaseAuth +
 // requireAdmin enforced inside the router. Backs apps/web/src/app/admin/.
+registerWorkforceRoutes();
+app.route('/v1/workforce', workforceApp);
 app.route('/v1/admin', adminApp);
 
 // OAuth2 provider — public token endpoint, auth on authorize/consent

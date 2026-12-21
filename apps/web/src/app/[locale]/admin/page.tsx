@@ -19,6 +19,7 @@ import { useOpsOverview } from '@/hooks/admin/use-ops-overview';
 import { useLocalizedUiCatalog } from '@kortix/ui/i18n';
 import { cn } from '@kortix/ui';
 
+import { isAccountCreationRestricted } from '@/lib/config';
 import { AdminPageShell } from './_components/admin-page-shell';
 import { AdminSection } from './_components/admin-panel';
 import { StatGrid, StatGridSkeleton, StatTile } from './_components/stat-tile';
@@ -86,6 +87,7 @@ export default function AdminOverviewPage() {
     <AdminPageShell
       title={tI18nComplete.raw('textd4b1ea5708dd')}
       description={tI18nComplete.raw('text211be77ddd51')}
+      action={isAccountCreationRestricted() ? <Link className="text-sm underline" href="/admin/workforce">{locale==='zh'?'平台成员管理':'Manage people'}</Link> : undefined}
     >
       <AdminSection
         title={tI18nComplete.raw('text55898449eb74')}

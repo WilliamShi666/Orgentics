@@ -135,6 +135,7 @@ test('mode=signup: the copy names the confirmation email the mailbox actually re
     />,
   );
   expect(markup).toContain('Confirm the email we sent to');
+  expect(markup).toContain('Check your spam or junk folder.');
   expect(markup).toContain('Resend link');
   expect(markup).not.toContain('Open the link we sent');
 });

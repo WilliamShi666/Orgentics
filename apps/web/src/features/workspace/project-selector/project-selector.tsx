@@ -25,6 +25,7 @@ import { isAccountCreationRestricted } from '@/lib/config';
 import { isModifiedClick } from '@kortix/ui/internal/lib/navigation/modified-click';
 import { writeLastProjectId } from '@kortix/ui/internal/lib/onboarding/last-project-cookie';
 import { cn } from '@kortix/ui';
+import { RequestCreation } from '../workforce';
 import { useAdminRole } from '@kortix/ui/internal/hooks/admin/use-admin-role';
 import { useCurrentAccountStore } from '@kortix/ui/internal/stores/current-account-store';
 
@@ -78,6 +79,7 @@ export interface ProjectSelectorViewProps {
   onStateAction?: (row: WorkspaceRow) => void;
   /** The workspace whose Set up or Restore is in flight. */
   stateActionId?: string | null;
+  requestForm?: ReactNode;
   onRetryAll: () => void;
   onLogOut: () => void;
   /** The create form, shown when there is no workspace and no invite. */
@@ -152,6 +154,9 @@ export function ProjectSelectorView(props: ProjectSelectorViewProps) {
             </div>
           ) : (
             <div className="mt-10 flex flex-col gap-8">
+              {restricted && (
+                <Button variant="outline" onClick={props.onRetryAll}>{t('refreshAccess')}</Button>
+              )}
               {hasInvites ? (
                 <section className="space-y-3" data-testid="selector-invites">
                   <SectionHeading title={t('invitations')} meta={email ? t('sentTo', { email }) : null} />
@@ -206,6 +211,7 @@ export function ProjectSelectorView(props: ProjectSelectorViewProps) {
                 </section>
               ) : null}
 
+              {props.requestForm}
               {createHref ? (
                 <Button asChild variant="outline" className="w-full gap-1.5">
                   <Link href={createHref} prefetch data-testid="selector-create">
@@ -415,6 +421,7 @@ export function ProjectSelector({ connectComputer }: { connectComputer?: boolean
       workspaces={data.workspaces}
       invites={data.invites}
       createHref={createHref}
+      requestForm={!createHref && user && !adminRole?.isAdmin ? <RequestCreation userId={user.id} /> : null}
       joiningInviteId={join.isPending ? (join.variables?.invite_id ?? null) : null}
       openingProjectId={openingProjectId}
       signingOut={signingOut}
