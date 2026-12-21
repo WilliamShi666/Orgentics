@@ -173,7 +173,7 @@ test('the password form stays one explicit choice away from the link step', asyn
     await goToPasswordForm(root);
     const password = root.root.findByProps({ autoComplete: 'current-password', type: 'password' });
     expect(password.props.name).toBe('password');
-    expect(JSON.stringify(root.toJSON())).toContain('Welcome back');
+    expect(JSON.stringify(root.toJSON())).toContain('Enter your password');
     expect(emailCodeSends).toBe(1);
   } finally {
     await act(async () => root.unmount());
@@ -298,7 +298,7 @@ test('a non-rate-limit send failure stays visible and the retry stays available'
     const alerts = root.root.findAllByProps({ role: 'alert' });
     expect(alerts).toHaveLength(1);
     expect(JSON.stringify(root.toJSON())).toContain('Could not send the link');
-    expect(JSON.stringify(root.toJSON())).toContain('Welcome back');
+    expect(JSON.stringify(root.toJSON())).toContain('Enter your password');
     // An ordinary rejection is worth one immediate retry — no cooldown.
     expect(linkButton().props.disabled).toBe(false);
     emailFailure = null;
@@ -341,7 +341,7 @@ test('a rate-limited send cools the password form link button down', async () =>
     const alerts = root.root.findAllByProps({ role: 'alert' });
     expect(alerts).toHaveLength(1);
     expect(JSON.stringify(root.toJSON())).toContain('Email rate limit exceeded');
-    expect(JSON.stringify(root.toJSON())).toContain('Welcome back');
+    expect(JSON.stringify(root.toJSON())).toContain('Enter your password');
     expect(linkButton().props.disabled).toBe(true);
     expect(JSON.stringify(root.toJSON())).toContain('Resend in');
 
@@ -380,7 +380,7 @@ test('entry offers password sign-in without sending an email', async () => {
     await act(async () => tree.root.findByProps({ autoComplete: 'email' }).props.onChange({ target: { value: 'returning@example.test' } }));
     await goToPasswordForm(tree);
     expect(tree.root.findByProps({ autoComplete: 'current-password', type: 'password' }).props.name).toBe('password');
-    expect(JSON.stringify(tree.toJSON())).toContain('Welcome back');
+    expect(JSON.stringify(tree.toJSON())).toContain('Enter your password');
     expect(emailCodeSends).toBe(0);
   } finally {
     await act(async () => tree.unmount());
@@ -584,7 +584,7 @@ test('password sign-in opens without an address and resolves the mode on submit'
     try {
       expect((lastSubmit as Submitted | null)?.path).toBe('/api/auth/password?intent=signin');
       expect((lastSubmit as Submitted | null)?.email).toBe('returning@example.test');
-      expect(JSON.stringify(tree.toJSON())).toContain('Welcome back');
+      expect(JSON.stringify(tree.toJSON())).toContain('Enter your password');
       expect(emailCodeSends).toBe(0);
     } finally {
       await act(async () => tree.unmount());

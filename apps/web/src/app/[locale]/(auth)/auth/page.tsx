@@ -1,12 +1,7 @@
 'use client';
 
 /**
- * Unified auth — ONE flow for login and registration (email → link or
- * password). There is no sign-in/sign-up toggle: the visitor types an email,
- * Continue resolves whether that address already has an account, and the
- * password step renders in the mode the flow already knows — "Welcome back"
- * for existing accounts, "Create your account" for new ones. A wrong password
- * says wrong password; a new email is never told "Invalid login credentials".
+ * Password sign-in and sign-up share the email step. The visitor chooses the intent.
  *
  * Identical in local and cloud. The only mode-dependent piece is whether
  * Supabase requires email confirmation (Supabase config, not a billing flag).

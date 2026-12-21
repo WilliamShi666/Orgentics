@@ -258,9 +258,9 @@ export function AuthCardForm({
 
   const [step, setStep] = useState<Step>('entry');
   const [email, setEmail] = useState('');
-  // What the flow knows about the address by the time the password step shows:
-  // 'signin' (account exists), 'signup' (new), or 'unknown' (the existence
-  // check couldn't answer — the adaptive signup action covers both).
+  const auth = useTranslations('auth');
+  const [intent, setIntent] = useState<'signin' | 'signup'>('signin');
+  // The access check deliberately hides account existence.
   const [credMode, setCredMode] = useState<CredentialsMode>('unknown');
   // True when "Use a password" opened the password step before any address was
   // typed: the step then asks for the address itself and resolves the mode on
@@ -658,7 +658,7 @@ export function AuthCardForm({
 
       // Keep email-first unless this browser explicitly chose password.
       // The remembered choice still passes the server's SSO/signup gates.
-      if (magicLinkEnabled && !(passwordEnabled && prefersPassword())) {
+      if (magicLinkEnabled && !(passwordEnabled && (intent === 'signup' || prefersPassword()))) {
         // sendMagic re-acquires the in-flight guard itself; release here first
         // or the hand-off would deadlock (this function already holds it).
         submitInFlight.current = false;
@@ -803,7 +803,7 @@ export function AuthCardForm({
     formData.set('origin', window.location.origin);
     formData.set('locale', activeLocale);
     addFlowContext(formData);
-    let mode = credMode;
+    let mode = credMode === 'unknown' ? intent : credMode;
     try {
       // The address was typed on this step, so its mode is not known yet.
       // Resolve it on every submit: the address can change between attempts.
@@ -825,23 +825,24 @@ export function AuthCardForm({
           failWith(t('errors.ssoRequired'));
           return;
         }
-        mode = resolved;
+        mode = resolved === 'unknown' ? intent : resolved;
         setCredMode(resolved);
         if (email !== target) setEmail(target);
       }
       const copy = credentialsCopy(mode, tI18nComplete);
       if (copy.submitsAs === 'signup') {
-        // Single password field (with reveal toggle) — the server still expects
-        // a confirmation value, so mirror it.
-        formData.set('confirmPassword', (formData.get('password') as string) || '');
+        if (!formData.get('confirmPassword') || formData.get('confirmPassword') !== formData.get('password')) {
+          failWith(tI18nComplete.raw('textb6eb82cd3300'));
+          return;
+        }
         formData.set('acceptedTerms', 'true');
       }
 
       // Bounded, abortable POST (see submit-auth): same rationale as the
       // email-code submit — the visitor must always get an error they can
       // retry, never a button that never comes back.
-      const intent = copy.submitsAs === 'signup' ? 'signup' : 'signin';
-      const outcome = await submitAuthForm(`/api/auth/password?intent=${intent}`, formData);
+      const submitIntent = copy.submitsAs === 'signup' ? 'signup' : 'signin';
+      const outcome = await submitAuthForm(`/api/auth/password?intent=${submitIntent}`, formData);
       if (!outcome.ok) {
         failWith(noticeFor(outcome));
         return;
@@ -1004,11 +1005,32 @@ export function AuthCardForm({
     );
   }
 
+  const intentPicker = passwordEnabled && (
+    <div className="bg-muted mb-5 flex gap-1 rounded-lg p-1">
+      {(['signin', 'signup'] as const).map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          aria-pressed={intent === choice}
+          disabled={pending}
+          className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground flex-1 rounded-md py-2 text-sm font-medium aria-pressed:shadow-sm"
+          onClick={() => {
+            clearNotices();
+            setIntent(choice);
+          }}
+        >
+          {auth(choice === 'signup' ? 'signUp' : 'signIn')}
+        </button>
+      ))}
+    </div>
+  );
+
   /* ── Credentials step (password, with email-link alternative) ── */
   if (step === 'credentials') {
-    const copy = credentialsCopy(credMode, tI18nComplete);
+    const selectedMode = credMode === 'unknown' ? intent : credMode;
+    const copy = credentialsCopy(selectedMode, tI18nComplete);
     const credentialKey =
-      credMode === 'signin' ? 'signin' : credMode === 'signup' ? 'signup' : 'unknown';
+      selectedMode === 'signup' ? 'signup' : 'signin';
     return (
       <>
         <m.div {...rise(0)}>
@@ -1016,7 +1038,7 @@ export function AuthCardForm({
         </m.div>
 
         <m.div {...rise(0.06)}>
-          {/* localized; identical for every address (KRTX-3504) */}
+          {credMode === 'unknown' && intentPicker}
           {credMode === 'closed' && <InfoStrip message={t('errors.signupsClosed')} />}
           {info && <InfoStrip message={info} />}
 
@@ -1081,6 +1103,7 @@ export function AuthCardForm({
                 )}
               </div>
               <PasswordInput
+                key={credentialKey}
                 id="password"
                 name="password"
                 placeholder={t(`credentials.${credentialKey}.passwordPlaceholder`)}
@@ -1089,6 +1112,19 @@ export function AuthCardForm({
                 invalid={!!errorMessage}
                 describedBy={errorMessage ? 'password-error' : undefined}
               />
+              {credentialKey === 'signup' && (
+                <>
+                  <FieldLabel htmlFor="confirm-password">{auth('passwordReset.form.confirmPassword')}</FieldLabel>
+                  <PasswordInput
+                    id="confirm-password"
+                    name="confirmPassword"
+                    placeholder={auth('passwordReset.form.confirmPasswordPlaceholder')}
+                    autoComplete="new-password"
+                    invalid={!!errorMessage}
+                    describedBy={errorMessage ? 'password-error' : undefined}
+                  />
+                </>
+              )}
               {errorMessage && <FieldError id="password-error" message={errorMessage} />}
             </div>
 
@@ -1132,12 +1168,11 @@ export function AuthCardForm({
   return (
     <>
       <m.div {...rise(0)}>
-        {/* One system: no sign-in/sign-up toggle. Continue routes new emails
-            into registration and existing ones into sign-in automatically. */}
         <StepHeader title={title ?? t('welcome', { name: brandName })} description={description} />
       </m.div>
 
       <m.div {...rise(0.06)}>
+        {intentPicker}
         {(info || sessionEnded) && <InfoStrip message={info ?? t('sessionEnded')} />}
 
         {googleEnabled && googleFirst ? (

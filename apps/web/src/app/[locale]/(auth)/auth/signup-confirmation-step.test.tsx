@@ -27,7 +27,7 @@ mock.module('@/lib/supabase/client', () => ({
   fetchSamlEnabled: async () => false,
   createClient: () => ({ auth: {} }),
 }));
-mock.module('./actions', () => ({ resolveAuthMode: async () => ({ mode: 'signup' }) }));
+mock.module('./actions', () => ({ resolveAuthMode: async () => ({ mode: 'unknown' }) }));
 mock.module('@/lib/env-config', () => ({
   getEnv: () => ({ AUTH_METHODS: 'password', AUTH_PROVIDERS: '' }),
 }));
@@ -57,7 +57,7 @@ afterEach(() => {
 });
 
 /** Render, type the address, Continue to the password form (password-only), submit it. */
-async function submitPasswordSignup() {
+async function submitPasswordSignup(confirm = 'example-password') {
   let root: ReturnType<typeof create> | undefined;
   await act(async () => {
     root = create(
@@ -68,11 +68,21 @@ async function submitPasswordSignup() {
   });
   if (!root) throw new Error('Auth page did not render');
   const tree = root;
+  const register = tree.root.findByProps({ 'aria-pressed': false });
+  await act(async () => register.props.onClick());
   await act(async () => tree.root.findByProps({ autoComplete: 'email' }).props.onChange({ target: { value: 'synthetic@example.test' } }));
   await act(async () => tree.root.findByType('form').props.onSubmit({ preventDefault() {} }));
-  await act(async () =>
-    tree.root.findByType('form').props.onSubmit({ preventDefault() {}, currentTarget: undefined }),
+  expect(tree.root.findByProps({ id: 'confirm-password' }).props.autoComplete).toBe('new-password');
+  const get = jest.spyOn(FormData.prototype, 'get').mockImplementation((name: string) =>
+    name === 'password' ? 'example-password' : name === 'confirmPassword' ? confirm : null,
   );
+  try {
+    await act(async () =>
+      tree.root.findByType('form').props.onSubmit({ preventDefault() {}, currentTarget: undefined }),
+    );
+  } finally {
+    get.mockRestore();
+  }
   return tree;
 }
 
@@ -110,5 +120,15 @@ test('an "already sent" answer shows the seconds the server reports, not a fresh
     expect(text).toContain('Resend in 17');
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test('mismatched passwords never reach the signup endpoint', async () => {
+  const tree = await submitPasswordSignup('different-password');
+  try {
+    expect(submits).toEqual([]);
+    expect(JSON.stringify(tree.toJSON())).toContain(messages.hardcodedUi.i18nComplete.textb6eb82cd3300);
+  } finally {
+    await act(async () => tree.unmount());
   }
 });

@@ -3435,11 +3435,11 @@
       },
       "credentials": {
         "signin": {
-          "title": "Welcome back",
+          "title": "Enter your password",
           "passwordPlaceholder": "Your password"
         },
         "signup": {
-          "title": "Create your account",
+          "title": "Set your password",
           "passwordPlaceholder": "Create a password"
         },
         "unknown": {
