@@ -5,6 +5,11 @@ import { keptUnderBudget } from './session-log-read';
 const rowsOf = (...bytes: number[]): { seq: number; bytes: number }[] => bytes.map((bytes, at) => ({ seq: 1000 - at, bytes }));
 
 describe('keptUnderBudget', () => {
+  test('the extra probe row establishes more history without loading its payload', () => {
+    const kept = keptUnderBudget(rowsOf(10, 20, 30), 1_000, 2);
+    expect(kept).toEqual({ keptCount: 2, oldestKeptSeq: 999, dropped: true });
+  });
+
   test('a window under the budget keeps every row and drops nothing', () => {
     const kept = keptUnderBudget(rowsOf(10, 20, 30), 1_000);
     expect(kept.keptCount).toBe(3);

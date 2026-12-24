@@ -69,7 +69,7 @@ type SizedWindowRow = { seq: number; bytes: number };
  * route's clients read that as no log). A dropped tail means older messages
  * exist: the caller answers `has_more: true` and clients read on with `before_seq`.
  */
-export function keptUnderBudget(rows: SizedWindowRow[], budget: number): {
+export function keptUnderBudget(rows: SizedWindowRow[], budget: number, limit = rows.length): {
   keptCount: number;
   /** The oldest kept row's `seq`; `null` when nothing was dropped (no lower bound needed). */
   oldestKeptSeq: number | null;
@@ -78,6 +78,8 @@ export function keptUnderBudget(rows: SizedWindowRow[], budget: number): {
   let acc = 0;
   let keptCount = 0;
   for (const row of rows) {
+    // The extra probe proves has_more. Never detoast its payload.
+    if (keptCount === limit) break;
     if (keptCount > 0 && acc + row.bytes > budget) break;
     acc += row.bytes;
     keptCount += 1;
@@ -132,7 +134,7 @@ export function readSessionLogPage(input: PageInput): Promise<SessionLogPage | '
               .orderBy(desc(sessionLogMessages.seq))
               .limit(input.limit + 1);
             if (input.limit === 0) return [];
-            const kept = keptUnderBudget(windowRows, config.SESSION_LOG_PAGE_MAX_BYTES);
+            const kept = keptUnderBudget(windowRows, config.SESSION_LOG_PAGE_MAX_BYTES, input.limit);
             budgetCut = kept.dropped;
             let payloadScope = scope;
             if (kept.dropped) {
