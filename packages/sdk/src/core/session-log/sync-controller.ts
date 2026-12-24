@@ -1,7 +1,7 @@
 import type { SessionControlStreamOptions } from '../session/control-stream';
 import type { SavedCopyStore } from '../session-sync/saved-copy-store';
 import { readSessionLog, SESSION_LOG_FIRST_PAGE_LIMIT, SESSION_LOG_OLDER_PAGE_LIMIT, type LoadSessionLogPage, type ScheduleSessionLogRead, type SessionLogRead, type SessionLogPage } from './source';
-import { isStaleSessionLogPage, type SessionLogState, type SessionLogEventInput } from './store';
+import { SESSION_LOG_QUEUED_SEQ_FLOOR, isStaleSessionLogPage, type SessionLogState, type SessionLogEventInput } from './store';
 
 interface LogSyncStore {
   sessionLogs: Record<string, SessionLogState>;
@@ -19,6 +19,30 @@ const readers = new WeakMap<() => LogSyncStore, Map<string, { count: number; cov
 // for async IndexedDB reads, while still allowing `dropSessionLog` on unmount.
 const MAX_HOT_STORED_PAGES = 16;
 const hotStoredPages = new WeakMap<SavedCopyStore, Map<string, SessionLogPage>>();
+
+// Before the first journal write, only the submitted text may be previewed.
+// Never replay a queue, tool state, permission, or the assistant's streaming status.
+function firstPromptPreview(page: SessionLogPage): SessionLogPage | null {
+  const root = page.threads.find((t) => t.thread_id === page.thread_id && t.parent_thread_id === null);
+  if (!root) return null;
+  const index = page.messages.findIndex((message) =>
+    message.thread_id === root.thread_id && message.role === 'user' && message.kind === 'turn' &&
+    message.status === 'complete' && message.in_context && !message.hidden_reason &&
+    (!message.origin || message.origin === 'prompt') && message.seq < SESSION_LOG_QUEUED_SEQ_FLOOR &&
+    message.blocks.some((block) => block.type === 'text' && !block.synthetic && block.text.trim()));
+  const prompt = page.messages[index];
+  if (!prompt) return null;
+  // Retain identity for runtime routing, never the extension payloads.
+  const ext = Object.fromEntries(Object.entries(root.ext ?? {}).map(([key, { version, native_id }]) =>
+    [key, { version, native_id }]));
+  const blocks = prompt.blocks.flatMap((block) => block.type === 'text' && !block.synthetic
+    ? [{ type: 'text' as const, id: block.id, text: block.text }] : []);
+  return {
+    source: 'box', generation: page.generation, session: { session_id: page.session.session_id },
+    threads: [{ ...root, ext, interactions: undefined }], thread_id: root.thread_id, has_more: page.has_more || index > 0,
+    messages: [{ ...prompt, blocks, ext: undefined }],
+  };
+}
 
 function readHotStoredPage(copies: SavedCopyStore | null, scope: string): SessionLogPage | null {
   if (!copies) return null;
@@ -99,6 +123,29 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
       stream?.close();
       stream = joinStream({ projectId, sessionId, ...options });
     };
+    const scope = `${projectId}/${sessionId}`;
+    // A later server decision (including removal) wins over a slow device read.
+    let acceptDeviceCopy = true;
+    const forget = () => {
+      acceptDeviceCopy = false;
+      dropHotStoredPage(copies, scope);
+      store().dropSessionLog(sessionId);
+      void copies?.remove(projectId, sessionId);
+    };
+    const checkedLoader: LoadSessionLogPage = async (...args) => {
+      try {
+        return await loader(...args);
+      } catch (error) {
+        const failure = error as { status?: number; code?: string } | null;
+        // A bare 404 is retryable for a durable copy, but cannot vouch for a live preview.
+        if (!stopped && !args[3]?.aborted && failure?.code !== 'session_log_missing' &&
+          (failure?.status === 403 || (failure?.status === 404 && readHotStoredPage(copies, scope)?.source === 'box'))) {
+          ownership.appliedPageRevision = ownership.pageRevision;
+          forget();
+        }
+        throw error;
+      }
+    };
     // Only stored pages establish durable coverage; stream puts and box tails may be ahead.
     const coveredThrough = ownership.coveredThrough;
     // Order successful pages by request start, stored and live alike. A newer failed request
@@ -109,7 +156,7 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
       const revision = ++ownership.pageRevision;
       const query = live ? { limit: SESSION_LOG_FIRST_PAGE_LIMIT, live: true } : { limit: SESSION_LOG_FIRST_PAGE_LIMIT };
       // Each read has a deadline: one that never answers would hold every later re-read.
-      const read = await readSessionLog(loader, projectId, sessionId, query, controller.signal, readSchedule);
+      const read = await readSessionLog(checkedLoader, projectId, sessionId, query, controller.signal, readSchedule);
       if (stopped) return { answer: null, retryAfterMs: null };
       const { answer } = read;
       const held = store().sessionLogs[sessionId];
@@ -134,7 +181,7 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
         let more = answer.has_more;
         while (!box && !stopped && answer.thread_id && previousLast !== undefined && oldest !== undefined && oldest > previousLast && more) {
           const before = oldest;
-          const older = await readSessionLog(loader, projectId, sessionId, {
+          const older = await readSessionLog(checkedLoader, projectId, sessionId, {
             thread: answer.thread_id, before_seq: before, limit: SESSION_LOG_OLDER_PAGE_LIMIT,
           }, controller.signal, readSchedule);
           if (stopped || revision < ownership.appliedPageRevision) return { answer: null, retryAfterMs: null };
@@ -147,6 +194,7 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
           if (oldest === undefined || oldest >= before) return { answer: null, retryAfterMs: null };
           bridge.push({ page, before });
         }
+        acceptDeviceCopy = false;
         ownership.appliedPageRevision = revision;
         store().applySessionLogPage(sessionId, answer, undefined, box ? { box } : undefined);
         for (const entry of bridge) store().applySessionLogPage(sessionId, entry.page, entry.before);
@@ -154,8 +202,16 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
           coveredThrough.set(answer.thread_id, answer.messages.at(-1)!.seq);
         }
         if (!box) {
-          writeHotStoredPage(copies, `${projectId}/${sessionId}`, answer);
+          if (answer.messages.length) writeHotStoredPage(copies, scope, answer);
+          else dropHotStoredPage(copies, scope);
           void copies?.write(projectId, sessionId, answer);
+        } else if (copies) {
+          const hot = readHotStoredPage(copies, scope);
+          if (!hot || hot.source === 'box') {
+            const preview = firstPromptPreview(answer);
+            if (preview) writeHotStoredPage(copies, scope, preview);
+            else dropHotStoredPage(copies, scope);
+          }
         }
       }
       return read;
@@ -368,8 +424,7 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
       if (answer === 'missing') {
         // The API holds no log for this session: a copy kept on the device is not its history.
         failures = 0;
-        dropHotStoredPage(copies, `${projectId}/${sessionId}`);
-        store().dropSessionLog(sessionId);
+        forget();
         // A new session's journal posts within seconds of its first turn. A view
         // (`useSessionView`) joins without the full control state and never sees that turn
         // end, so the page is also read again on a backoff until the log exists.
@@ -402,32 +457,15 @@ export function startSessionLogSync({ projectId, sessionId, loader, store, copie
         onConnectionChange: onReconnect(() => void attempt()),
       });
     };
-    const scope = `${projectId}/${sessionId}`;
-    const hot = readHotStoredPage(copies, scope);
-    if (hot) {
-      if (!store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, hot);
-      void attempt();
-    } else {
-      const readResult = copies?.read(projectId, sessionId) ?? null;
-      if (readResult && typeof (readResult as Promise<unknown>).then === 'function') {
-        void (async () => {
-          const saved = await (readResult as Promise<SessionLogPage | null>).catch(() => null);
-          if (stopped) return;
-          if (saved) {
-            writeHotStoredPage(copies, scope, saved);
-            if (!store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, saved);
-          }
-          await attempt();
-        })();
-      } else {
-        const saved = readResult as SessionLogPage | null;
-        if (saved) {
-          writeHotStoredPage(copies, scope, saved);
-          if (!store().sessionLogs[sessionId]) store().applySessionLogPage(sessionId, saved);
-        }
-        void attempt();
-      }
-    }
+    const restore = (saved: SessionLogPage | null) => {
+      if (!saved || stopped || !acceptDeviceCopy || store().sessionLogs[sessionId]) return;
+      writeHotStoredPage(copies, scope, saved);
+      store().applySessionLogPage(sessionId, saved, undefined, saved.source === 'box' ? { box: true } : undefined);
+    };
+    const saved = readHotStoredPage(copies, scope) ?? copies?.read(projectId, sessionId) ?? null;
+    if (saved && 'then' in saved) void saved.then(restore, () => {});
+    else restore(saved);
+    void attempt();
     // A tab that comes back is the least sure it has every frame (a background tab can lose
     // its stream silently): read the newest page again, as the v1 transcript reads its tail.
     // Foreground is also an explicit retry after initial network failures exhaust.
