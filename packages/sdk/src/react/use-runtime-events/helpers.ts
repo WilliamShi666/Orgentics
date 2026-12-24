@@ -226,9 +226,13 @@ export function refetchKortixSessionMirrors(
 // "New session - <date>" before its summarizer runs, and that is not a title.
 const PLACEHOLDER_RUNTIME_TITLE_RE = /^new (?:session|agent)\b/i;
 
+// Initial harness labels must not overwrite a generated title in the list cache.
+// Match complete labels only, as in the API's runtimeRootTitleFromSnapshot.
+const DEFAULT_HARNESS_LABEL = /^(?:codex|claude code|deepseek harness|hermes)$/i;
+
 export function realRuntimeTitle(value: unknown): string | null {
   const title = typeof value === 'string' ? value.trim() : '';
-  if (!title || PLACEHOLDER_RUNTIME_TITLE_RE.test(title)) return null;
+  if (!title || PLACEHOLDER_RUNTIME_TITLE_RE.test(title) || DEFAULT_HARNESS_LABEL.test(title)) return null;
   return title;
 }
 

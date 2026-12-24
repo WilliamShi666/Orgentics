@@ -266,6 +266,27 @@ describe('serializeSession ⇄ ProjectSessionSchema', () => {
     expect(ProjectSessionSchema.strict().parse(out).name).toBe('Tree Root Title');
   });
 
+  test.each(['Codex', ' Claude Code ', 'DeepSeek Harness', 'Hermes', 'CODEX'])(
+    'the default runtime title %s does not hide the conversation name',
+    (title) => {
+      const metadata = {
+        name: '修复登录表单',
+        runtime_sessions: [{ id: 'ses_abc', title, parent_id: null }],
+      };
+      expect(serializeSession(sessionRow({ metadata })).name).toBe(metadata.name);
+      expect(serializeSession(sessionRow({ metadata: { ...metadata, name: title } })).name).toBeNull();
+    },
+  );
+
+  test('a manual rename or descriptive runtime title may mention a harness', () => {
+    const metadata = {
+      name: 'Generated title',
+      runtime_sessions: [{ id: 'ses_abc', title: 'Codex setup', parent_id: null }],
+    };
+    expect(serializeSession(sessionRow({ metadata })).name).toBe('Codex setup');
+    expect(serializeSession(sessionRow({ metadata: { ...metadata, custom_name: 'Codex' } })).name).toBe('Codex');
+  });
+
   test('placeholder or blank runtime titles fall back to the Kortix auto title', () => {
     const placeholder = serializeSession(
       sessionRow({

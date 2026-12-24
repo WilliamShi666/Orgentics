@@ -2,6 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { sessionTitleFromMetadata } from './session-title-placeholder';
 
 describe('sessionTitleFromMetadata', () => {
+  test('control frames skip harness defaults but preserve explicit names', () => {
+    expect(sessionTitleFromMetadata({ name: ' Codex ' })).toBeNull();
+    expect(sessionTitleFromMetadata({ custom_name: 'Codex', name: 'Generated' })).toBe('Codex');
+    expect(sessionTitleFromMetadata({ name: 'Claude Code' }, 'Untitled')).toBe('Untitled');
+    expect(sessionTitleFromMetadata({ name: 'Codex setup' })).toBe('Codex setup');
+  });
   test('a custom name wins over the generated name', () => {
     expect(sessionTitleFromMetadata({ custom_name: 'Mine', name: 'Generated' })).toBe('Mine');
   });

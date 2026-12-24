@@ -1,15 +1,10 @@
 /**
- * Default titles for a brand-new session ("New session - <date>" and the
- * historical Veyris "New agent").
- * It is NOT a real title: OpenCode stamped it before its summarizer produced the
- * real one, and if it were persisted as `metadata.name` it would freeze junk
- * into the sidebar. Session titles are now Kortix-owned (see
- * session-title-generate.ts), but historic rows may still carry this frozen
- * placeholder, so the serializer nulls it at read time. Shared predicate used by
- * the serializer and the title generator.
+ * Runtime defaults can survive in both root snapshots and historic auto names.
+ * Match harness labels only in full so a title like "Codex setup" survives.
+ * Never apply this to a user rename. Keep the live SDK mirror in sync.
  */
 export function isPlaceholderSessionTitle(title: string | null | undefined): boolean {
-  return typeof title === 'string' && /^new (?:session|agent)\b/i.test(title.trim());
+  return typeof title === 'string' && /^new (?:session|agent)\b|^(?:codex|claude code|deepseek harness|hermes)$/i.test(title.trim());
 }
 
 /**
@@ -18,7 +13,8 @@ export function isPlaceholderSessionTitle(title: string | null | undefined): boo
  * `[^[:alnum:]_]` is the POSIX spelling of JavaScript's `\b` word boundary.
  * Kept in lockstep by unit test.
  */
-export const PLACEHOLDER_TITLE_SQL_PATTERN = '^new (session|agent)([^[:alnum:]_]|$)';
+export const PLACEHOLDER_TITLE_SQL_PATTERN =
+  '^new (session|agent)([^[:alnum:]_]|$)|^(codex|claude code|deepseek harness|hermes)$';
 
 /**
  * The runtime's own title for a session's canonical ROOT conversation, read
@@ -61,5 +57,8 @@ export function sessionTitleFromMetadata(metadata: unknown): string | null;
 export function sessionTitleFromMetadata(metadata: unknown, fallback: string): string;
 export function sessionTitleFromMetadata(metadata: unknown, fallback: string | null = null): string | null {
   const meta = (metadata && typeof metadata === 'object' ? metadata : {}) as Record<string, unknown>;
-  return [meta.custom_name, meta.name].find((v): v is string => typeof v === 'string' && !!v.trim()) ?? fallback;
+  if (typeof meta.custom_name === 'string' && meta.custom_name.trim()) return meta.custom_name;
+  return typeof meta.name === 'string' && meta.name.trim() && !isPlaceholderSessionTitle(meta.name)
+    ? meta.name
+    : fallback;
 }

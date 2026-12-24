@@ -2,6 +2,7 @@ import { connectorCalls, projectSecrets, projectSessions, sessionSandboxes } fro
 import { and, count, eq, isNull, max } from 'drizzle-orm';
 import { approvalNotExpired } from '../../connectors/approval-expiry';
 import { db } from '../../shared/db';
+import { sessionTitleFromMetadata } from './session-title-placeholder';
 import { stringOrNull } from './runtime-session-snapshot';
 import { runtimeWakeInProgress } from '../session-lifecycle/runtime-wake-fence';
 import { wakeLadderBudgetOf } from '../session-lifecycle/attended-wake-ladder';
@@ -176,8 +177,6 @@ export async function readSessionControlState(sessionId: string): Promise<Sessio
     .limit(1);
   const metadata = (session?.sessionMetadata ?? {}) as Record<string, unknown>;
   const projectId = session?.sessionProjectId ?? null;
-  const named = (value: unknown): string | null =>
-    typeof value === 'string' && value.trim() ? value.trim() : null;
   let secretsRev = '0:';
   if (projectId) {
     const [secrets] = await db
@@ -189,7 +188,7 @@ export async function readSessionControlState(sessionId: string): Promise<Sessio
   }
   return {
     known: true,
-    title: named(metadata.custom_name) ?? named(metadata.name),
+    title: stringOrNull(sessionTitleFromMetadata(metadata)),
     secrets_rev: secretsRev,
     model_rev: `${String(metadata.model ?? '')}:${String(metadata.model_source ?? '')}:${String(metadata.model_fallback_at ?? '')}`,
   };
